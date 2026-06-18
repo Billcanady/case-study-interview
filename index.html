@@ -74,6 +74,19 @@ textarea:focus{outline:none;border-color:var(--cobalt);box-shadow:0 0 0 3px rgba
 .track .bd{font-family:"Poppins";font-weight:700;color:var(--indigo);font-size:21px;margin-bottom:8px;} .track .sm{font-size:15.5px;color:var(--grey);line-height:1.5;}
 .tag{align-self:flex-start;font-family:"Poppins";font-weight:700;font-size:12px;letter-spacing:.06em;color:var(--cobalt);background:#EAF1F8;border-radius:20px;padding:5px 13px;margin-bottom:16px;}
 .wbegin{margin:30px auto 0;padding:16px 40px;font-size:17px;}
+/* contact capture */
+.wform{max-width:560px;margin:6px auto 30px;text-align:left;display:grid;gap:14px;}
+@media(min-width:560px){.wform{grid-template-columns:1fr 1fr;}}
+.wform .full{grid-column:1/-1;}
+.wfield label{display:block;font-family:"Poppins";font-weight:700;font-size:12.5px;letter-spacing:.04em;color:var(--cobalt);margin:0 0 5px;}
+.wfield label .req{color:#c0392b;}
+.wform input{width:100%;border:1px solid var(--line);border-radius:11px;padding:13px 15px;font-family:"Lato";font-size:16px;background:#fff;}
+.wform input:focus{outline:none;border-color:var(--cobalt);box-shadow:0 0 0 3px rgba(11,75,136,.12);}
+.wprivacy{grid-column:1/-1;font-size:13px;color:var(--grey);margin:-2px 0 0;}
+/* delivery status banner */
+.sendnote{max-width:760px;margin:14px auto;padding:14px 18px;border-radius:12px;font-size:15px;line-height:1.5;background:var(--cream);border:1px solid var(--line);color:#5a4a18;}
+.sendnote.ok{background:#EAF6EC;border-color:#BFE3C6;color:#1e5b2a;}
+.sendnote.err{background:#FBECEC;border-color:#F0C9C9;color:#8a2b2b;}
 .foot{font-size:12px;color:var(--grey);text-align:center;padding:16px;flex:0 0 auto;}
 </style>
 </head>
@@ -115,10 +128,16 @@ textarea:focus{outline:none;border-color:var(--cobalt);box-shadow:0 0 0 3px rgba
       <div class="rule"></div>
     </div>
     <div class="wbody">
-      <p class="wlead">Talk with an AI built on the 80/20 method — the same questions we'd walk through to tell your story, anchored to the <b>real numbers</b>. When you finish, your answers come straight to the 80/20 team to build the case study, and you can download your own copy of the transcript.</p>
+      <p class="wlead">Talk with an AI built on the 80/20 method — the same questions we'd walk through to tell your story, anchored to the <b>real numbers</b>. When you finish, your transcript is <b>emailed straight to the 80/20 team</b> — with a copy sent to you — so we can build the case study.</p>
       <p class="wsub">Bring a P&amp;L, a results deck, or a dashboard and drop it in anytime — we'll pull the figures directly. Takes about 20–40 minutes, and you can pause and come back.</p>
       <div class="wtip"><b>Tip:</b> you don't have to type — turn on voice-to-text and just talk. It's faster.</div>
       <a class="samplecard" href="/sample-case-study.pdf" target="_blank" rel="noopener"><span class="stag">📄 Sample case study</span><div class="stitle">See what a finished case study looks like</div><div class="sdesc">An illustrative example — a $418M distributor that added $14.2M EBITDA in 18 months. Opens in a new tab.</div><span class="sarrow">→</span></a>
+      <div class="wform">
+        <div class="wfield"><label for="wname">Your name <span class="req">*</span></label><input id="wname" type="text" autocomplete="name" placeholder="Jane Smith"></div>
+        <div class="wfield"><label for="wemail">Your email <span class="req">*</span></label><input id="wemail" type="email" autocomplete="email" placeholder="jane@company.com"></div>
+        <div class="wfield full"><label for="wcompany">Company</label><input id="wcompany" type="text" autocomplete="organization" placeholder="Company name"></div>
+        <p class="wprivacy">We'll email your finished transcript to the 80/20 team and send a copy to this address. We won't publish anything without your sign-off.</p>
+      </div>
       <div class="pick">Pick your role to begin</div>
       <div class="tracks">
         <div class="track" data-k="customer"><span class="tag">Client</span><div class="bd">I'm the client</div><div class="sm">The CEO / operator we worked with. Tell the story in your words.</div></div>
@@ -135,13 +154,22 @@ textarea:focus{outline:none;border-color:var(--cobalt);box-shadow:0 0 0 3px rgba
 const $ = s => document.querySelector(s);
 const scroll = $('#scroll'); const thread = $('#thread');
 let track = null, messages = [], pending = [], busy = false, lastTranscript = '';
+let allFiles = [], sendState = 'idle';
+const interviewee = { name:'', email:'', company:'' };
+const emailValid = v => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((v||'').trim());
 const TRACK_SUB = {customer:"Client story", team:"80/20 team debrief", advisor:"Advisor validation"};
 
+function refreshBegin(){ $('#begin').disabled = !(track && emailValid($('#wemail').value) && $('#wname').value.trim()); }
 document.querySelectorAll('.track').forEach(t=>t.onclick=()=>{
   track=t.dataset.k; document.querySelectorAll('.track').forEach(x=>x.classList.remove('sel'));
-  t.classList.add('sel'); $('#begin').disabled=false;
+  t.classList.add('sel'); refreshBegin();
 });
-$('#begin').onclick=()=>{ $('#welcome').classList.add('hidden'); $('#subhead').textContent=TRACK_SUB[track]||'Tell your story'; start(); };
+['#wname','#wemail','#wcompany'].forEach(s=>{ const el=$(s); if(el) el.addEventListener('input',refreshBegin); });
+$('#begin').onclick=()=>{
+  if(!(track && emailValid($('#wemail').value) && $('#wname').value.trim())){ alert('Please enter your name and a valid email, and pick your role.'); return; }
+  interviewee.name=$('#wname').value.trim(); interviewee.email=$('#wemail').value.trim(); interviewee.company=$('#wcompany').value.trim();
+  $('#welcome').classList.add('hidden'); $('#subhead').textContent=TRACK_SUB[track]||'Tell your story'; start();
+};
 $('#tipx').onclick=()=>$('#tip').classList.add('hidden');
 $('#startover').onclick=()=>{ if(confirm('Clear everything and start over?')) location.reload(); };
 $('#finishBtn').onclick=()=>{ if(busy||messages.length===0)return; addBubble('user','(Wrapping up — please put together the transcript.)'); callAPI(true); };
@@ -179,6 +207,7 @@ async function sendMsg(){
     else content.push({type:'image',source:{type:'base64',media_type:f.media_type,data:f.data}}); });
   addBubble('user',(text+(pending.length?`\n📎 ${pending.map(f=>f.name).join(', ')}`:'')).trim());
   messages.push({role:'user', content: content.length===1&&text?text:content});
+  allFiles.push(...pending);
   $('#input').value=''; autosize(); pending=[]; drawFiles(); await callAPI(false);
 }
 async function callAPI(finish){
@@ -187,9 +216,46 @@ async function callAPI(finish){
     const r=await fetch('/api/interview',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({messages,track,finish})});
     const data=await r.json();
     if(data.error){ addBubble('assistant','⚠️ '+data.error); }
-    else { messages.push({role:'assistant',content:data.text}); addBubble('assistant',data.text); }
+    else {
+      messages.push({role:'assistant',content:data.text});
+      if(finish) lastTranscript='';            // reset so we capture this turn's transcript fresh
+      addBubble('assistant',data.text);         // renderText sets lastTranscript when it finds a fenced block
+      if(finish){
+        if(!lastTranscript) lastTranscript=(data.text||'').trim();   // fallback: no fence emitted
+        submitTranscript();
+      }
+    }
   }catch(e){ addBubble('assistant','⚠️ Connection error: '+e.message); }
   finally{ busy=false; $('#send').disabled=false; $('#typing').classList.add('hidden'); }
+}
+async function submitTranscript(){
+  if(sendState==='sending'||sendState==='sent') return;
+  if(!lastTranscript){ return; }
+  sendState='sending';
+  const note=document.createElement('div'); note.className='sendnote';
+  note.textContent='⏳ Sending your story to the 80/20 team…';
+  thread.appendChild(note); scroll.scrollTop=scroll.scrollHeight;
+  // Trim attachments client-side to stay under Vercel's ~4.5MB request limit.
+  const BUDGET=3.5*1024*1024; let used=lastTranscript.length; const sendFiles=[], skipped=[];
+  for(const f of allFiles){ const sz=(f.data||'').length; if(used+sz>BUDGET){ skipped.push(f.name); continue; } used+=sz; sendFiles.push({name:f.name,media_type:f.media_type,data:f.data}); }
+  try{
+    const r=await fetch('/api/submit',{method:'POST',headers:{'content-type':'application/json'},
+      body:JSON.stringify({transcript:lastTranscript,email:interviewee.email,name:interviewee.name,company:interviewee.company,track,files:sendFiles,skipped})});
+    const data=await r.json();
+    if(!r.ok||data.error){ throw new Error(data.error||('HTTP '+r.status)); }
+    sendState='sent';
+    const miss=(data.skipped&&data.skipped.length)?` A few files were too large to attach (${data.skipped.join(', ')}) — please email those to us directly.`:'';
+    note.className='sendnote ok';
+    note.innerHTML='✅ <b>Sent.</b> Your story is on its way to the 80/20 team, and a copy is in your inbox ('+interviewee.email+'). You can also download or copy it above.'+miss;
+  }catch(e){
+    sendState='error';
+    note.className='sendnote err';
+    note.innerHTML='⚠️ <b>We couldn’t send automatically:</b> '+e.message+'. Your transcript is safe — download it above and email it to your 80/20 contact, or retry. ';
+    const btn=document.createElement('button'); btn.className='btn send'; btn.style.cssText='font-size:13px;padding:8px 14px;margin-left:6px;'; btn.textContent='Retry';
+    btn.onclick=()=>{ note.remove(); sendState='idle'; submitTranscript(); };
+    note.appendChild(btn);
+  }
+  scroll.scrollTop=scroll.scrollHeight;
 }
 $('#attachBtn').onclick=()=>$('#file').click();
 $('#file').onchange=e=>{ [...e.target.files].forEach(f=>{
