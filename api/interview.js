@@ -85,10 +85,19 @@ export default async function handler(req, res) {
     const { messages = [], track = "customer", finish = false } = body;
     const system = SYSTEM + (TRACK_CONTEXT[track] || TRACK_CONTEXT.customer) + (finish ? FINISH_INSTRUCTION : "");
 
+    // Anthropic requires the conversation to end on a USER turn. When the user clicks
+    // "Finish", the last entry in `messages` is the assistant's previous question, which
+    // triggers a "model does not support assistant message prefill" error. Append an
+    // explicit user turn so the model has something to respond to (the transcript).
+    let convo = Array.isArray(messages) ? messages.slice() : [];
+    if (convo.length && convo[convo.length - 1] && convo[convo.length - 1].role === "assistant") {
+      convo.push({ role: "user", content: "That's everything — please wrap up now and produce the full intake transcript exactly as instructed." });
+    }
+
     const r = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
       headers: { "content-type": "application/json", "x-api-key": KEY, "anthropic-version": "2023-06-01" },
-      body: JSON.stringify({ model: MODEL, max_tokens: 1500, system, messages })
+      body: JSON.stringify({ model: MODEL, max_tokens: 1500, system, messages: convo })
     });
     const data = await r.json();
     if (data.error) return res.status(r.status || 500).json({ error: data.error.message || "Anthropic API error" });
