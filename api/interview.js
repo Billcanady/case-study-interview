@@ -74,6 +74,36 @@ const FINISH_INSTRUCTION = `\n\nThe interview is now wrapping up. Do NOT ask ano
 
 After the code block, add one sentence telling them to send this transcript (and any documents they mentioned) to their 80/20 Institute contact.`;
 
+const MAX_MESSAGE_TEXT_CHARS = 12000;
+const MAX_TOTAL_TEXT_CHARS = 180000;
+
+function normalizeMessageContent(rawContent) {
+  if (typeof rawContent === "string") {
+    const text = rawContent.slice(0, MAX_MESSAGE_TEXT_CHARS);
+    return { content: text, textChars: text.length };
+  }
+  if (Array.isArray(rawContent)) {
+    let textChars = 0;
+    const blocks = [];
+    for (const block of rawContent) {
+      if (!block || typeof block !== "object") continue;
+      if (block.type === "image" || block.type === "document") {
+        // Leave base64 image and PDF document blocks out of the text character cap.
+        blocks.push(block);
+      } else if (block.type === "text" && typeof block.text === "string") {
+        const text = block.text.slice(0, MAX_MESSAGE_TEXT_CHARS);
+        textChars += text.length;
+        blocks.push({ ...block, text });
+      } else {
+        textChars += JSON.stringify(block).length;
+        blocks.push(block);
+      }
+    }
+    return { content: blocks, textChars };
+  }
+  return { content: rawContent, textChars: JSON.stringify(rawContent || "").length };
+}
+
 export default async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
   const KEY = process.env.ANTHROPIC_API_KEY;
@@ -99,9 +129,9 @@ export default async function handler(req, res) {
     const convo = [];
     for (const msg of rawConvo) {
       if (!msg || (msg.role !== "user" && msg.role !== "assistant")) continue;
-      const content = typeof msg.content === "string" ? msg.content.slice(0, 12000) : msg.content;
-      totalChars += typeof content === "string" ? content.length : JSON.stringify(content || "").length;
-      if (totalChars > 180000) {
+      const { content, textChars } = normalizeMessageContent(msg.content);
+      totalChars += textChars;
+      if (totalChars > MAX_TOTAL_TEXT_CHARS) {
         return res.status(413).json({ error: "Conversation payload too large." });
       }
       convo.push({ role: msg.role, content });

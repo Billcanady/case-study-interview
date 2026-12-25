@@ -28,6 +28,55 @@ test('interview rejects GET, malformed JSON, and oversized conversations', async
   assert.equal(r3.statusCode, 400);
 });
 
+test('interview excludes base64 image and document blocks from the 180k text cap while keeping the text cap enforced', async () => {
+  process.env.ANTHROPIC_API_KEY = 'test-key';
+  const origFetch = globalThis.fetch;
+  let forwardedMessages = null;
+  globalThis.fetch = async (_url, init) => {
+    forwardedMessages = JSON.parse(init.body).messages;
+    return {
+      ok: true,
+      status: 200,
+      async json() { return { content: [{ type: 'text', text: 'Reviewed your P&L.' }] }; },
+    };
+  };
+  try {
+    const bigPdfBase64 = Buffer.alloc(150 * 1024, 65).toString('base64'); // ~200,000 chars
+    const bigImgBase64 = Buffer.alloc(150 * 1024, 66).toString('base64'); // ~200,000 chars
+    const res = makeRes();
+    await interviewHandler({
+      method: 'POST',
+      body: {
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: 'Here is our P&L and dashboard screenshot.' },
+              { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: bigPdfBase64 } },
+              { type: 'image', source: { type: 'base64', media_type: 'image/png', data: bigImgBase64 } },
+            ],
+          },
+          { role: 'assistant', content: 'Got it — what was your starting EBITDA?' },
+          { role: 'user', content: '$4.2M EBITDA on $38M revenue.' },
+        ],
+        finish: true,
+      },
+    }, res);
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.text, 'Reviewed your P&L.');
+    assert.equal(forwardedMessages[0].content[1].type, 'document');
+    assert.equal(forwardedMessages[0].content[2].type, 'image');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  // Text cap (180,000 chars) is still enforced on text messages / text blocks.
+  const rTooMuchText = makeRes();
+  const oversizedText = Array.from({ length: 16 }, () => ({ role: 'user', content: 'x'.repeat(12000) })); // 192,000 chars
+  await interviewHandler({ method: 'POST', body: { messages: oversizedText } }, rTooMuchText);
+  assert.equal(rTooMuchText.statusCode, 413);
+});
+
 test('submit strips CR/LF from subject, sanitizes attachment filenames, and returns 502 on upstream failure', async () => {
   process.env.RESEND_API_KEY = 'test-resend-key';
   let sentBody = null;
