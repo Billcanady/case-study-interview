@@ -80,30 +80,56 @@ export default async function handler(req, res) {
   const MODEL = process.env.ANTHROPIC_MODEL || "claude-sonnet-4-6";
   if (!KEY) return res.status(500).json({ error: "Server is missing ANTHROPIC_API_KEY. Add it in the Vercel project's Environment Variables (use a freshly rotated key)." });
 
+  let body;
   try {
-    const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : (req.body || {});
-    const { messages = [], track = "customer", finish = false } = body;
+    body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : (req.body || {});
+  } catch {
+    return res.status(400).json({ error: "Invalid JSON body." });
+  }
+
+  try {
+    const { messages = [], track = "customer", finish = false } = body || {};
     const system = SYSTEM + (TRACK_CONTEXT[track] || TRACK_CONTEXT.customer) + (finish ? FINISH_INSTRUCTION : "");
 
-    // Anthropic requires the conversation to end on a USER turn. When the user clicks
-    // "Finish", the last entry in `messages` is the assistant's previous question, which
-    // triggers a "model does not support assistant message prefill" error. Append an
-    // explicit user turn so the model has something to respond to (the transcript).
-    let convo = Array.isArray(messages) ? messages.slice() : [];
+    const rawConvo = Array.isArray(messages) ? messages : [];
+    if (rawConvo.length > 60) {
+      return res.status(400).json({ error: "Conversation exceeds maximum length." });
+    }
+    let totalChars = 0;
+    const convo = [];
+    for (const msg of rawConvo) {
+      if (!msg || (msg.role !== "user" && msg.role !== "assistant")) continue;
+      const content = typeof msg.content === "string" ? msg.content.slice(0, 12000) : msg.content;
+      totalChars += typeof content === "string" ? content.length : JSON.stringify(content || "").length;
+      if (totalChars > 180000) {
+        return res.status(413).json({ error: "Conversation payload too large." });
+      }
+      convo.push({ role: msg.role, content });
+    }
+    if (convo.length === 0 || convo[0].role !== "user") {
+      convo.unshift({ role: "user", content: "I'm ready to begin — please start the interview." });
+    }
     if (convo.length && convo[convo.length - 1] && convo[convo.length - 1].role === "assistant") {
-      convo.push({ role: "user", content: "That's everything — please wrap up now and produce the full intake transcript exactly as instructed." });
+      convo.push({ role: "user", content: finish
+        ? "That's everything — please wrap up now and produce the full intake transcript exactly as instructed."
+        : "Please continue." });
     }
 
     const r = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
       headers: { "content-type": "application/json", "x-api-key": KEY, "anthropic-version": "2023-06-01" },
-      body: JSON.stringify({ model: MODEL, max_tokens: 1500, system, messages: convo })
+      body: JSON.stringify({ model: MODEL, max_tokens: 1500, system, messages: convo }),
+      signal: AbortSignal.timeout(45000),
     });
-    const data = await r.json();
-    if (data.error) return res.status(r.status || 500).json({ error: data.error.message || "Anthropic API error" });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok || data.error) {
+      console.error("interview upstream error:", r.status);
+      return res.status(r.status >= 400 && r.status < 500 ? r.status : 502).json({ error: "Interview service temporarily unavailable." });
+    }
     const text = (data.content || []).filter(b => b.type === "text").map(b => b.text).join("");
     res.status(200).json({ text });
   } catch (e) {
-    res.status(500).json({ error: String((e && e.message) || e) });
+    console.error("interview error:", e?.name || "Error");
+    res.status(500).json({ error: "Interview service temporarily unavailable." });
   }
 }

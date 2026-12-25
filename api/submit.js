@@ -8,9 +8,25 @@ export const config = { maxDuration: 60 };
 // Resend caps a message at ~40MB, but Vercel rejects request bodies over ~4.5MB before our
 // code even runs, so the client trims first. This is a defensive server-side backstop.
 const MAX_TOTAL_BYTES = 30 * 1024 * 1024;
+const MAX_TRANSCRIPT_CHARS = 250000;
+const MAX_FILES = 10;
 
 function esc(s) {
-  return String(s == null ? "" : s).replace(/[<>&]/g, c => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;" }[c]));
+  return String(s == null ? "" : s).replace(/[<>&"']/g, c => ({
+    "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&#39;"
+  }[c]));
+}
+
+function cleanHeaderValue(s, maxLen = 160) {
+  return String(s == null ? "" : s).replace(/[\r\n]+/g, " ").trim().slice(0, maxLen);
+}
+
+function sanitizeFilename(name) {
+  const base = String(name || "attachment")
+    .replace(/^.*[\\/]/, "")
+    .replace(/[^a-zA-Z0-9._-]/g, "_")
+    .slice(0, 120);
+  return base && base !== "." && base !== ".." ? base : "attachment";
 }
 
 export default async function handler(req, res) {
@@ -21,26 +37,37 @@ export default async function handler(req, res) {
   const FROM = process.env.MAIL_FROM || "80/20 Institute Case Studies <noreply@the8020institute.com>";
   if (!KEY) return res.status(500).json({ error: "Server is missing RESEND_API_KEY. Add it in the Vercel project's Environment Variables." });
 
+  let body;
   try {
-    const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : (req.body || {});
+    body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : (req.body || {});
+  } catch {
+    return res.status(400).json({ error: "Invalid JSON body." });
+  }
+
+  try {
     const {
       transcript = "",
-      email = "",
-      name = "",
-      company = "",
+      email: rawEmail = "",
+      name: rawName = "",
+      company: rawCompany = "",
       track = "customer",
       files = [],
       skipped: clientSkipped = []
-    } = body;
+    } = body || {};
 
-    if (!transcript.trim()) return res.status(400).json({ error: "No transcript to send." });
+    const email = cleanHeaderValue(rawEmail, 254);
+    const name = cleanHeaderValue(rawName, 120);
+    const company = cleanHeaderValue(rawCompany, 120);
+
+    if (typeof transcript !== "string" || !transcript.trim()) return res.status(400).json({ error: "No transcript to send." });
+    if (transcript.length > MAX_TRANSCRIPT_CHARS) return res.status(413).json({ error: "Transcript exceeds maximum allowed length." });
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: "A valid interviewee email is required." });
 
-    const trackLabel = { customer: "Client story", team: "80/20 team debrief", advisor: "Advisor validation" }[track] || track;
+    const trackLabel = { customer: "Client story", team: "80/20 team debrief", advisor: "Advisor validation" }[track] || "Client story";
     const who = name || email;
     const today = new Date().toISOString().slice(0, 10);
     const slug = (company || who || "interview").replace(/[^a-z0-9]+/gi, "-").replace(/^-+|-+$/g, "").toLowerCase() || "interview";
-    const subjectLine = `Case Study Intake — ${company || who}${company ? ` (${who})` : ""}`;
+    const subjectLine = cleanHeaderValue(`Case Study Intake — ${company || who}${company ? ` (${who})` : ""}`, 200);
 
     // Transcript travels as a .md attachment AND inline preview.
     const attachments = [{
@@ -48,14 +75,16 @@ export default async function handler(req, res) {
       content: Buffer.from(transcript, "utf8").toString("base64")
     }];
 
-    const skipped = Array.isArray(clientSkipped) ? [...clientSkipped] : [];
+    const skipped = Array.isArray(clientSkipped) ? clientSkipped.slice(0, 20).map(s => cleanHeaderValue(s, 120)) : [];
     let total = transcript.length;
-    for (const f of (Array.isArray(files) ? files : [])) {
-      if (!f || !f.data || !f.name) continue;
+    const fileList = Array.isArray(files) ? files.slice(0, MAX_FILES) : [];
+    for (const f of fileList) {
+      if (!f || typeof f.data !== "string" || !f.data || !f.name) continue;
+      const safeName = sanitizeFilename(f.name);
       const approxBytes = Math.floor(f.data.length * 0.75);
-      if (total + approxBytes > MAX_TOTAL_BYTES) { skipped.push(f.name); continue; }
+      if (total + approxBytes > MAX_TOTAL_BYTES) { skipped.push(safeName); continue; }
       total += approxBytes;
-      attachments.push({ filename: f.name, content: f.data });
+      attachments.push({ filename: safeName, content: f.data });
     }
 
     const skippedNote = skipped.length
@@ -98,12 +127,17 @@ export default async function handler(req, res) {
         html,
         text,
         attachments
-      })
+      }),
+      signal: AbortSignal.timeout(15000),
     });
     const data = await r.json().catch(() => ({}));
-    if (!r.ok) return res.status(r.status || 500).json({ error: (data && (data.message || data.error)) || "Email delivery failed." });
+    if (!r.ok) {
+      console.error("submit resend error:", r.status);
+      return res.status(502).json({ error: "Email delivery failed. Please try again." });
+    }
     res.status(200).json({ ok: true, id: data.id || null, skipped });
   } catch (e) {
-    res.status(500).json({ error: String((e && e.message) || e) });
+    console.error("submit error:", e?.name || "Error");
+    res.status(500).json({ error: "Submission failed. Please try again." });
   }
 }
